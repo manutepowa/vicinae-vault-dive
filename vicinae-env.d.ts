@@ -6,7 +6,7 @@
  */
 
 type ExtensionPreferences = {
-  /** Path to the bw executable. Leave empty to detect it automatically. */
+  /** Bitwarden CLI path - Path to the bw executable. Leave empty to detect it automatically. */
 	"bwPath"?: string;
 }
 
