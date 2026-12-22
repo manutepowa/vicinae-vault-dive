@@ -1,3 +1,5 @@
+import { createServer } from "node:net";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BwError, createBwClient } from "../src/lib/bw-client";
 import { createBwServer } from "../src/lib/bw-server";
@@ -23,6 +25,17 @@ const failure = (promise: Promise<unknown>): Promise<BwError> =>
   );
 
 describe("session", () => {
+  it("gives up on a lock request that is never answered", async () => {
+    const path = join(fake.root, "silent.sock");
+    const silent = createServer(() => {});
+    await new Promise<void>((resolve) => silent.listen(path, resolve));
+    try {
+      expect(await failure(createBwClient(path, { lockTimeoutMs: 100 }).lock())).toMatchObject({ kind: "unreachable" });
+    } finally {
+      silent.close();
+    }
+  });
+
   it("unlocks, discarding the session key, and locks again", async () => {
     const bw = await client("locked");
     expect((await bw.status()).status).toBe("locked");

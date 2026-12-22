@@ -84,9 +84,10 @@ function toError(message: string): BwError {
 
 export type BwClient = ReturnType<typeof createBwClient>;
 
-export function createBwClient(socketPath: string) {
+/** Only Lock is bounded: it must go on to stop the server. A write that times out may still have happened. */
+export function createBwClient(socketPath: string, { lockTimeoutMs = 5000 } = {}) {
   /** Errors are built without the request or response bodies: both can carry passwords. */
-  function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  function call<T>(method: string, path: string, body?: unknown, timeout?: number): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const headers: Record<string, string | number> = { Host: SERVE_HOST };
     if (payload !== undefined) {
@@ -96,7 +97,7 @@ export function createBwClient(socketPath: string) {
     return new Promise((resolve, reject) => {
       const failed = (error: NodeJS.ErrnoException) =>
         reject(new BwError("unreachable", `Cannot reach bw serve (${error.code ?? "connection error"}).`));
-      const outgoing = request({ socketPath, method, path, headers }, (response) => {
+      const outgoing = request({ socketPath, method, path, headers, timeout }, (response) => {
         const chunks: Buffer[] = [];
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
         response.on("error", failed);
@@ -112,6 +113,7 @@ export function createBwClient(socketPath: string) {
           else reject(new BwError("bw", `Unexpected response from bw serve (HTTP ${response.statusCode}).`));
         });
       });
+      outgoing.on("timeout", () => outgoing.destroy(Object.assign(new Error(), { code: "ETIMEDOUT" })));
       outgoing.on("error", failed);
       outgoing.end(payload);
     });
@@ -126,7 +128,7 @@ export function createBwClient(socketPath: string) {
       await call("POST", "/unlock", { password });
     },
     lock: async (): Promise<void> => {
-      await call("POST", "/lock");
+      await call("POST", "/lock", undefined, lockTimeoutMs);
     },
     sync: async (): Promise<void> => {
       await call("POST", "/sync");

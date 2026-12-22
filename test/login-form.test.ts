@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BwItem } from "../src/lib/bw-client";
-import { applyLoginForm, formValues, newLoginItem, type LoginFormValues } from "../src/lib/login-form";
+import { applyLoginForm, changedElsewhere, formValues, newLoginItem, type LoginFormValues } from "../src/lib/login-form";
 
 const full = (): BwItem => ({
   object: "item",
@@ -99,6 +99,21 @@ describe("applyLoginForm (rule 5)", () => {
     const opened = formValues(full());
     const now = { ...full(), name: "Renamed elsewhere" };
     expect(applyLoginForm(now, opened, { ...opened, username: "bob" }).name).toBe("Renamed elsewhere");
+  });
+});
+
+describe("changedElsewhere", () => {
+  const opened = formValues(full());
+  const now = full();
+  now.login!.uris!.push({ uri: "https://three.example.com", match: 3 });
+
+  it("is true when a field the user edited also changed in the vault", () => {
+    expect(changedElsewhere(now, opened, { ...opened, websites: `${opened.websites}\nhttps://four.example.com` })).toBe(true);
+  });
+
+  it("is false when the user edited other fields, or nothing changed in the vault", () => {
+    expect(changedElsewhere(now, opened, { ...opened, username: "bob", password: "new" })).toBe(false);
+    expect(changedElsewhere(full(), opened, { ...opened, websites: "https://four.example.com" })).toBe(false);
   });
 });
 

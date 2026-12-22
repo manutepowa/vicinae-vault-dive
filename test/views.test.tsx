@@ -661,6 +661,16 @@ describe("login form (T3 rules 2 and 3)", () => {
     expect(toasts).toEqual([["failure", "Could not open the login", "Not found."]]);
   });
 
+  it("saves nothing and keeps the form when the edited field changed elsewhere", async () => {
+    await openEdit();
+    client.getItem.mockImplementation(async () => ({ ...structuredClone(editable), notes: "changed elsewhere" }));
+    await type("notes", "mine");
+    await save();
+    expect(client.updateItem).not.toHaveBeenCalled();
+    expect(input("notes").props.value).toBe("mine");
+    expect(JSON.stringify(toasts)).toContain("This login changed elsewhere");
+  });
+
   it("saves onto the item as bw has it at that moment, keeping blank secrets", async () => {
     await openEdit();
     client.getItem.mockImplementation(async () => ({ ...structuredClone(editable), favorite: true }));

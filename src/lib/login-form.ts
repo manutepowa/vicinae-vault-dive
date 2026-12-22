@@ -62,12 +62,20 @@ export function newLoginItem(values: LoginFormValues): Omit<BwItem, "id"> {
 /** Vicinae's text area rewrites these characters by itself, which is not an edit by the user. */
 const normalize = (text: string) => text.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ");
 
+const differs = (key: keyof LoginFormValues, a: LoginFormValues, b: LoginFormValues) => normalize(a[key]) !== normalize(b[key]);
+
+/** True if saving would overwrite a change made to the same field since the form opened. */
+export function changedElsewhere(current: BwItem, opened: LoginFormValues, values: LoginFormValues): boolean {
+  const now = formValues(current);
+  return (Object.keys(opened) as (keyof LoginFormValues)[]).some((key) => differs(key, values, opened) && differs(key, now, opened));
+}
+
 /**
  * `bw edit` replaces the whole object, so this starts from the complete current item and touches only
  * what differs from what the form opened with. A blank password or key is therefore left alone.
  */
 export function applyLoginForm(current: BwItem, opened: LoginFormValues, values: LoginFormValues): BwItem {
-  const changed = (key: keyof LoginFormValues) => normalize(values[key]) !== normalize(opened[key]);
+  const changed = (key: keyof LoginFormValues) => differs(key, values, opened);
   const next: BwItem = { ...current };
   if (changed("name")) next.name = values.name;
   if (changed("folderId")) next.folderId = values.folderId || null;

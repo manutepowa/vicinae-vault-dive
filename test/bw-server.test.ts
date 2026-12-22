@@ -50,6 +50,13 @@ describe("ensure", () => {
     expect(fake.spawns()).toHaveLength(1);
   });
 
+  it("starts one server when two workers start at once, and can stop it", async () => {
+    await Promise.all([server().ensure(), server().ensure(), server().ensure()]);
+    expect(fake.spawns()).toHaveLength(1);
+    expect(await server().stop()).toBe(true);
+    expect(await alive(fake.spawns()[0].pid)).toBe(false);
+  });
+
   it("replaces a stale socket", async () => {
     await server().ensure();
     await kill(fake.spawns()[0].pid);

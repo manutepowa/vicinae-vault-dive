@@ -8,7 +8,7 @@ const SCRIPT = `#!/usr/bin/env node
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-fs.appendFileSync(path.join(__dirname, "spawns.jsonl"), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), env: process.env }) + "\\n");
+fs.appendFileSync(path.join(__dirname, "spawns.jsonl"), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), env: { PATH: process.env.PATH, BW_SESSION: process.env.BW_SESSION } }) + "\\n");
 if (process.env.FAKE_BW_MODE === "exit") process.exit(1);
 if (process.env.FAKE_BW_MODE === "hang") { setInterval(() => {}, 1000); return; }
 const [command, flag, url] = process.argv.slice(2);
@@ -76,7 +76,7 @@ export interface FakeBw {
   runtime: string;
   socketPath: string;
   pidFile: string;
-  /** Environment for the server; PATH holds only `node`, so no real `bw` is reachable by name. */
+  /** Environment for the server; PATH holds only `node` and the launch tools, so no real `bw` is reachable by name. */
   env: (extra?: Record<string, string>) => Record<string, string>;
   spawns: () => Spawn[];
   cleanup: () => Promise<void>;
@@ -89,6 +89,7 @@ export async function createFakeBw(): Promise<FakeBw> {
   const runtime = join(root, "run");
   for (const dir of [bin, nodeBin, runtime]) await mkdir(dir, { mode: 0o700 });
   await symlink(process.execPath, join(nodeBin, "node"));
+  for (const tool of ["flock", "sh", "rm"]) await symlink(join("/usr/bin", tool), join(nodeBin, tool));
   const bwPath = join(bin, "bw");
   await writeFile(bwPath, SCRIPT);
   await chmod(bwPath, 0o755);

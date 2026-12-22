@@ -1,7 +1,7 @@
 import type { Services } from "../services";
 import { BwError, type BwClient, type Folder, type LoginSummary } from "./bw-client";
 import { createLatestGuard } from "./latest";
-import { applyLoginForm, formValues, newLoginItem, type LoginFormValues } from "./login-form";
+import { applyLoginForm, changedElsewhere, formValues, newLoginItem, type LoginFormValues } from "./login-form";
 
 export type SecretField = "password" | "totp" | "notes";
 
@@ -222,6 +222,10 @@ export function createSession(services: Services) {
       } else {
         const item = await client.getItem(id);
         if (!current()) return false;
+        if (changedElsewhere(item, opened, values)) {
+          await services.toast("failure", "This login changed elsewhere", "Nothing was saved. Reopen the form to edit the current version.");
+          return false;
+        }
         await client.updateItem(id, applyLoginForm(item, opened, values));
       }
     } catch (error) {

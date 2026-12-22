@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { BwError, SERVE_HOST } from "./bw-client";
@@ -12,6 +12,13 @@ export interface BwServerOptions {
 
 const POLL_MS = 50;
 const PROBE_TIMEOUT_MS = 5000;
+/** Exit code of flock when another server holds the lock. */
+const LOCK_HELD = 75;
+/**
+ * Runs under a lock that bw inherits and holds for as long as it lives, so workers starting at once
+ * cannot remove each other's socket or run two servers, and a killed worker leaves no stale lock.
+ */
+const LAUNCH = 'rm -f -- "$1"; printf %s "$$" > "$2"; exec "$0" serve --hostname "unix://$1"';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const unreachable = (message: string) => new BwError("unreachable", message);
 
@@ -59,32 +66,45 @@ export function createBwServer({ bwPath, env = process.env, startupTimeoutMs = 1
     const directory = await runtimeDirectory(env);
     const socketPath = join(directory, "bw.sock");
     if (await answers(socketPath, PROBE_TIMEOUT_MS)) return socketPath;
-    await rm(socketPath, { force: true });
 
     // The npm build is a `#!/usr/bin/env node` script and node lives next to it.
     const childEnv: NodeJS.ProcessEnv = { ...env, PATH: [dirname(bwPath), env.PATH].filter(Boolean).join(delimiter) };
     delete childEnv.BW_SESSION;
-    const child = spawn(bwPath, ["serve", "--hostname", `unix://${socketPath}`], {
-      detached: true,
-      stdio: "ignore",
-      env: childEnv,
-    });
+    const lock = ["--no-fork", "--nonblock", "--conflict-exit-code", String(LOCK_HELD), join(directory, "bw.lock")];
     let failure: BwError | undefined;
-    child.once("error", (error) => {
-      failure = unreachable(`Could not start bw serve: ${error.message}`);
-    });
-    child.once("exit", (code, signal) => {
-      failure = unreachable(
-        `bw serve exited during startup (${signal ?? `code ${code}`}). If you are not logged in, run \`bw login\` in a terminal.`,
-      );
-    });
-    child.unref();
-    if (child.pid) await writeFile(join(directory, "bw.pid"), String(child.pid), { mode: 0o600 });
+    let lockHeld = false;
+    const launch = () => {
+      const child = spawn("flock", [...lock, "sh", "-c", LAUNCH, bwPath, socketPath, join(directory, "bw.pid")], {
+        detached: true,
+        stdio: "ignore",
+        env: childEnv,
+      });
+      child.once("error", (error) => {
+        failure = unreachable(`Could not start bw serve: ${error.message}`);
+      });
+      child.once("exit", (code, signal) => {
+        if (code === LOCK_HELD) lockHeld = true;
+        else if (code === 126 || code === 127) failure = unreachable(`Could not start bw serve: ${bwPath} cannot be run.`);
+        else {
+          failure = unreachable(
+            `bw serve exited during startup (${signal ?? `code ${code}`}). If you are not logged in, run \`bw login\` in a terminal.`,
+          );
+        }
+      });
+      child.unref();
+      return child;
+    };
 
+    let child = launch();
     const deadline = Date.now() + startupTimeoutMs;
     while (Date.now() < deadline) {
       if (failure) throw failure;
       if (await answers(socketPath, Math.max(1, deadline - Date.now())).catch(() => false)) return socketPath;
+      if (lockHeld) {
+        // Another worker's server is starting, or one is stopping: try again until either answers.
+        lockHeld = false;
+        child = launch();
+      }
       await sleep(POLL_MS);
     }
     child.kill();
