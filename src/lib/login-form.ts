@@ -67,7 +67,10 @@ const differs = (key: keyof LoginFormValues, a: LoginFormValues, b: LoginFormVal
 /** True if saving would overwrite a change made to the same field since the form opened. */
 export function changedElsewhere(current: BwItem, opened: LoginFormValues, values: LoginFormValues): boolean {
   const now = formValues(current);
-  return (Object.keys(opened) as (keyof LoginFormValues)[]).some((key) => differs(key, values, opened) && differs(key, now, opened));
+  // The current password and key are not in `now`, so a change to those cannot be detected.
+  return (Object.keys(opened) as (keyof LoginFormValues)[]).some(
+    (key) => differs(key, values, opened) && differs(key, now, opened) && differs(key, now, values),
+  );
 }
 
 /**

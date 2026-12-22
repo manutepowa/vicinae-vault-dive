@@ -111,6 +111,10 @@ describe("changedElsewhere", () => {
     expect(changedElsewhere(now, opened, { ...opened, websites: `${opened.websites}\nhttps://four.example.com` })).toBe(true);
   });
 
+  it("is false when both changed the field to the same value", () => {
+    expect(changedElsewhere({ ...full(), name: "Same" }, opened, { ...opened, name: "Same" })).toBe(false);
+  });
+
   it("is false when the user edited other fields, or nothing changed in the vault", () => {
     expect(changedElsewhere(now, opened, { ...opened, username: "bob", password: "new" })).toBe(false);
     expect(changedElsewhere(full(), opened, { ...opened, websites: "https://four.example.com" })).toBe(false);
