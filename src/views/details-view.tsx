@@ -1,25 +1,41 @@
-import { Action, ActionPanel, Icon, List } from "@vicinae/api";
+import { Action, ActionPanel, Icon, List, useNavigation } from "@vicinae/api";
 import type { ReactNode } from "react";
 import type { LoginSummary } from "../lib/bw-client";
 import type { Session } from "../lib/session";
 import { webUrl } from "../lib/site";
 import { AccountActions } from "./account-actions";
 import { useRepromptGate } from "./reprompt";
-import { useCloseOnSessionEnd, useSession } from "./use-session";
+import { useCloseOnSessionEnd, useMounted, useSession } from "./use-session";
 
 /** One row per field, rendered from the summary: no secret is fetched to show it. */
 export function DetailsView({ session, id }: { session: Session; id: string }) {
   const { logins } = useSession(session);
   useCloseOnSessionEnd(session);
+  const { pop } = useNavigation();
+  const mounted = useMounted();
+  const onTrashed = () => {
+    if (mounted.current) pop();
+  };
   const login = logins.find((entry) => entry.id === id);
   return (
     <List navigationTitle={login?.name} searchBarPlaceholder="Search fields...">
-      {login && <Fields session={session} login={login} />}
+      {login && (
+        <List.EmptyView
+          icon={Icon.Key}
+          title="Nothing to show"
+          actions={
+            <ActionPanel>
+              <AccountActions session={session} login={login} onTrashed={onTrashed} />
+            </ActionPanel>
+          }
+        />
+      )}
+      {login && <Fields session={session} login={login} onTrashed={onTrashed} />}
     </List>
   );
 }
 
-function Fields({ session, login }: { session: Session; login: LoginSummary }) {
+function Fields({ session, login, onTrashed }: { session: Session; login: LoginSummary; onTrashed: () => void }) {
   const gate = useRepromptGate(session);
   const { username } = login;
 
@@ -33,7 +49,7 @@ function Fields({ session, login }: { session: Session; login: LoginSummary }) {
       actions={
         <ActionPanel>
           <ActionPanel.Section>{primary}</ActionPanel.Section>
-          <AccountActions session={session} login={login} />
+          <AccountActions session={session} login={login} onTrashed={onTrashed} />
         </ActionPanel>
       }
     />

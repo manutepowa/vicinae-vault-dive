@@ -1,7 +1,9 @@
 /// <reference path="../vicinae-env.d.ts" />
 import {
+  Alert,
   Clipboard,
   closeMainWindow,
+  confirmAlert,
   getPreferenceValues,
   open,
   openExtensionPreferences,
@@ -27,6 +29,8 @@ export interface Services {
   /** Closes the launcher and shows a HUD. */
   showHud: (title: string) => Promise<void>;
   openPreferences: () => Promise<void>;
+  /** Asks before a destructive action; false if cancelled or dismissed. */
+  confirm: (options: { title: string; message: string; confirmTitle: string }) => Promise<boolean>;
   /** Shows a toast and returns a function that updates it. */
   toast: (kind: ToastKind, title: string, message?: string) => Promise<(kind: ToastKind, title: string, message?: string) => void>;
 }
@@ -53,6 +57,8 @@ export const defaultServices: Services = {
   },
   showHud: (title) => showHUD(title),
   openPreferences: () => openExtensionPreferences(),
+  confirm: ({ title, message, confirmTitle }) =>
+    confirmAlert({ title, message, primaryAction: { title: confirmTitle, style: Alert.ActionStyle.Destructive } }),
   async toast(kind, title, message) {
     const toast = await showToast({ style: TOAST_STYLES[kind], title, message });
     return (nextKind, nextTitle, nextMessage) => {

@@ -11,6 +11,8 @@ interface Props {
 /** The typed password lives only in this field and is cleared on submit. */
 export function PasswordForm({ submitTitle, busy, error, onSubmit }: Props) {
   const [value, setValue] = useState("");
+  // Vicinae refuses to submit while a field shows an error, so typing has to clear it.
+  const [edited, setEdited] = useState(false);
   return (
     <Form
       isLoading={busy}
@@ -20,13 +22,24 @@ export function PasswordForm({ submitTitle, busy, error, onSubmit }: Props) {
             title={submitTitle}
             onSubmit={(values) => {
               setValue("");
+              setEdited(false);
               onSubmit(String(values.password ?? ""));
             }}
           />
         </ActionPanel>
       }
     >
-      <Form.PasswordField id="password" title="Master Password" value={value} onChange={setValue} error={error} autoFocus />
+      <Form.PasswordField
+        id="password"
+        title="Master Password"
+        value={value}
+        onChange={(next) => {
+          setValue(next);
+          setEdited(true);
+        }}
+        error={edited ? undefined : error}
+        autoFocus
+      />
     </Form>
   );
 }

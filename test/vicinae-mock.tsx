@@ -43,6 +43,10 @@ export const List = ListBase;
 
 const FormBase = host("form") as any;
 FormBase.PasswordField = host("password-field");
+FormBase.TextField = host("text-field");
+FormBase.TextArea = host("text-area");
+FormBase.Dropdown = host("dropdown");
+FormBase.Dropdown.Item = host("dropdown-item");
 export const Form = FormBase;
 
 const PanelBase = host("panel") as any;
@@ -54,9 +58,11 @@ ActionBase.SubmitForm = host("action");
 export const Action = ActionBase;
 
 export const Icon = new Proxy({}, { get: (_t, name) => String(name) }) as Record<string, string>;
-export const Keyboard = { Shortcut: { Common: { Open: "open", Refresh: "refresh" } } };
+export const Keyboard = { Shortcut: { Common: { Open: "open", Refresh: "refresh", New: "new", Edit: "edit", Remove: "remove" } } };
 export const Toast = { Style: { Animated: "animated-style", Success: "success-style", Failure: "failure-style" } };
 
+export const Alert = { ActionStyle: { Destructive: "destructive" } };
+export const confirmAlert = vi.fn(async () => true);
 export const Clipboard = { copy: vi.fn(async () => {}) };
 export const open = vi.fn(async () => {});
 export const closeMainWindow = vi.fn(async () => {});

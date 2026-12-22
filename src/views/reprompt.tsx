@@ -1,9 +1,9 @@
 import { useNavigation } from "@vicinae/api";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { LoginSummary } from "../lib/bw-client";
 import type { Session } from "../lib/session";
 import { PasswordForm } from "./password-form";
-import { useCloseOnSessionEnd } from "./use-session";
+import { useCloseOnSessionEnd, useMounted } from "./use-session";
 
 /** Runs `action` at once, or after the master password is verified for a `reprompt` login. */
 export function useRepromptGate(session: Session) {
@@ -19,14 +19,8 @@ function RepromptForm({ session, onVerified }: { session: Session; onVerified: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const running = useRef(false);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   useCloseOnSessionEnd(session);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const submit = async (password: string) => {
     if (running.current) return;

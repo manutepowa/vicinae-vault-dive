@@ -30,6 +30,16 @@ describe("defaultServices", () => {
     expect(api.openExtensionPreferences).toHaveBeenCalled();
   });
 
+  it("asks with a destructive alert and returns the answer", async () => {
+    api.confirmAlert.mockResolvedValueOnce(false);
+    expect(await defaultServices.confirm({ title: "Trash?", message: "Restorable.", confirmTitle: "Move to Trash" })).toBe(false);
+    expect(api.confirmAlert).toHaveBeenCalledWith({
+      title: "Trash?",
+      message: "Restorable.",
+      primaryAction: { title: "Move to Trash", style: "destructive" },
+    });
+  });
+
   it("updates the shown toast, setting the message before the fields that redraw it", async () => {
     const update = await defaultServices.toast("animated", "Working");
     const shown = await api.showToast.mock.results[0].value;

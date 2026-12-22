@@ -1,6 +1,7 @@
 import type { Services } from "../services";
 import { BwError, type BwClient, type Folder, type LoginSummary } from "./bw-client";
 import { createLatestGuard } from "./latest";
+import { applyLoginForm, formValues, newLoginItem, type LoginFormValues } from "./login-form";
 
 export type SecretField = "password" | "totp" | "notes";
 
@@ -175,8 +176,95 @@ export function createSession(services: Services) {
     }
   }
 
+  /** True while the session a request started in is still open and not being locked. */
+  const openSession = () => {
+    const { epoch } = state;
+    return () => !disposed && !locking && state.epoch === epoch;
+  };
+
+  async function editValues(id: string): Promise<LoginFormValues | null> {
+    const current = openSession();
+    try {
+      const values = formValues(await client.getItem(id));
+      return current() ? values : null;
+    } catch (error) {
+      if (!current()) return null;
+      if (isSessionLost(error)) void start();
+      else await services.toast("failure", "Could not open the login", error instanceof BwError ? error.message : undefined);
+      return null;
+    }
+  }
+
+  /** The write already happened: a failing reload must not read as a failed write. */
+  async function reload(current: () => boolean, done: string): Promise<boolean> {
+    if (!current()) return false;
+    try {
+      await load(flow.next());
+    } catch (error) {
+      if (!current()) return false;
+      await services.toast("failure", `${done}, but the list could not be refreshed`, messageOf(error));
+      if (!isSessionLost(error)) return true;
+      void start();
+      return false;
+    }
+    if (!current()) return false;
+    await services.toast("success", done);
+    return true;
+  }
+
+  /** Creates (`id` null) or updates a login. True if the form should close. */
+  async function save(id: string | null, opened: LoginFormValues, values: LoginFormValues): Promise<boolean> {
+    const current = openSession();
+    if (!current()) return false;
+    try {
+      if (id === null) {
+        await client.createItem(newLoginItem(values));
+      } else {
+        const item = await client.getItem(id);
+        if (!current()) return false;
+        await client.updateItem(id, applyLoginForm(item, opened, values));
+      }
+    } catch (error) {
+      if (!current()) return false;
+      if (isSessionLost(error)) {
+        void start();
+        return false;
+      }
+      // Only bw's own message, and not even that if it quotes a secret that was sent.
+      const message = error instanceof BwError ? error.message : undefined;
+      const quoted = [values.password, values.totp, values.notes].some((secret) => secret && message?.includes(secret));
+      await services.toast("failure", "Could not save", quoted ? undefined : message);
+      return false;
+    }
+    return reload(current, id === null ? "Login created" : "Login saved");
+  }
+
+  /** Moves a login to Bitwarden's trash after confirmation. True if it was moved. */
+  async function trash(login: LoginSummary): Promise<boolean> {
+    const current = openSession();
+    if (!current()) return false;
+    try {
+      const confirmed = await services.confirm({
+        title: `Move "${login.name}" to the trash?`,
+        message: "You can restore it from Bitwarden's trash.",
+        confirmTitle: "Move to Trash",
+      });
+      if (!confirmed || !current()) return false;
+      await client.trashItem(login.id);
+    } catch (error) {
+      if (!current()) return false;
+      if (isSessionLost(error)) void start();
+      else await services.toast("failure", "Could not move to trash", messageOf(error));
+      return false;
+    }
+    return reload(current, "Moved to trash");
+  }
+
   return {
     services,
+    editValues,
+    save,
+    trash,
     snapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);

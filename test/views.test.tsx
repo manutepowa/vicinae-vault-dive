@@ -68,9 +68,9 @@ beforeEach(() => {
     ]),
     getItem: vi.fn(async () => item),
     getTotp: vi.fn(async () => "987654"),
-    createItem: vi.fn(),
-    updateItem: vi.fn(),
-    trashItem: vi.fn(),
+    createItem: vi.fn(async () => item),
+    updateItem: vi.fn(async () => item),
+    trashItem: vi.fn(async () => {}),
   };
   services = {
     connect: vi.fn(async () => client as unknown as BwClient),
@@ -79,6 +79,7 @@ beforeEach(() => {
     openUrl: vi.fn(async () => {}),
     showHud: vi.fn(async () => {}),
     openPreferences: vi.fn(async () => {}),
+    confirm: vi.fn(async () => true),
     toast: vi.fn(async (kind: ToastKind, title: string, message?: string) => {
       toasts.push([kind, title, message]);
       return (k: ToastKind, t: string, m?: string) => void toasts.push([k, t, m]);
@@ -89,7 +90,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => renderer?.unmount());
   // Rule 1: the views only reach side effects through the injected services.
-  for (const direct of [api.Clipboard.copy, api.open, api.closeMainWindow, api.showHUD, api.showToast, api.openExtensionPreferences]) {
+  for (const direct of [api.Clipboard.copy, api.open, api.closeMainWindow, api.showHUD, api.showToast, api.openExtensionPreferences, api.confirmAlert]) {
     expect(direct).not.toHaveBeenCalled();
   }
 });
@@ -127,8 +128,11 @@ async function run(title: string, scope?: ReactTestInstance) {
   await flush();
 }
 const field = () => nodes("password-field")[0];
+/** Vicinae refuses to submit a form while any of its fields shows an error. */
+const blocked = () => renderer.root.findAll((n) => typeof n.type === "string" && Boolean(n.props.error)).length > 0;
 async function submit(password: string) {
   await act(async () => field().props.onChange(password));
+  if (blocked()) return;
   const button = nodes("action").find((n) => n.props.onSubmit)!;
   await act(async () => button.props.onSubmit({ password }));
   await flush();
@@ -257,6 +261,9 @@ describe("account actions (rule 6)", () => {
     ["Copy Username", { modifiers: ["alt"], key: "u" }],
     ["Copy One-Time Code", { modifiers: ["alt"], key: "t" }],
     ["Open Website", "open"],
+    ["Edit Login", "edit"],
+    ["Move to Trash", "remove"],
+    ["New Login", "new"],
     ["Sync Vault", "refresh"],
     ["Lock Vault", { modifiers: ["alt"], key: "l" }],
   ];
@@ -274,7 +281,7 @@ describe("account actions (rule 6)", () => {
 
   it("omits actions for missing fields", async () => {
     await mount();
-    expect(actionTitles(row("Empty"))).toEqual(["Show Details", "Sync Vault", "Lock Vault"]);
+    expect(actionTitles(row("Empty"))).toEqual(["Show Details", "Edit Login", "Move to Trash", "New Login", "Sync Vault", "Lock Vault"]);
   });
 
   it("never binds alt+a", async () => {
@@ -544,5 +551,374 @@ describe("late results (rule 13)", () => {
     await act(async () => late.resolve(item));
     await flush();
     expect(services.copy).not.toHaveBeenCalled();
+  });
+});
+
+const input = (id: string) => {
+  const found = top().findAll((n) => typeof n.type === "string" && n.props.id === id && "onChange" in n.props)[0];
+  if (!found) throw new Error(`No field ${id}`);
+  return found;
+};
+const hasForm = () => nodes("form").length > 0;
+const type = (id: string, value: string) => act(async () => input(id).props.onChange(value));
+const FIELDS = ["name", "username", "password", "totp", "websites", "folderId", "notes"];
+async function save() {
+  if (blocked()) return;
+  const values = Object.fromEntries(FIELDS.map((id) => [id, input(id).props.value]));
+  const button = nodes("action").find((n) => n.props.onSubmit)!;
+  await act(async () => void button.props.onSubmit(values));
+  await flush();
+}
+const editable: BwItem = {
+  id: "a",
+  type: 1,
+  name: "Example",
+  folderId: "f1",
+  notes: "my notes",
+  fields: [{ name: "pin", value: "secret-field", type: 1 }],
+  login: { username: "alice", password: "secret-password", totp: "secret-seed", uris: [{ uri: "https://example.com", match: 1 }] },
+};
+const SECRETS = ["secret-password", "secret-seed", "secret-field"];
+const noSecrets = () => {
+  for (const secret of SECRETS) {
+    expect(rendered()).not.toContain(secret);
+    expect(JSON.stringify(toasts)).not.toContain(secret);
+  }
+};
+async function openEdit(name = "Example") {
+  client.getItem.mockImplementation(async () => structuredClone(editable));
+  await mount();
+  await run("Edit Login", row(name));
+}
+async function openNew() {
+  await mount();
+  await run("New Login", row("Example"));
+}
+
+describe("create, edit and trash actions (T3 rule 1)", () => {
+  it("offers New Login on the empty list", async () => {
+    client.listLogins.mockResolvedValue([]);
+    await mount();
+    await run("New Login", nodes("empty")[0]);
+    expect(input("name")).toBeDefined();
+  });
+
+  it("offers them in a details view without any field", async () => {
+    await mount();
+    await details("Empty");
+    expect(actionTitles(nodes("empty")[0])).toEqual(["Edit Login", "Move to Trash", "New Login", "Sync Vault", "Lock Vault"]);
+  });
+
+  it("marks Move to Trash as destructive", async () => {
+    await mount();
+    expect(action("Move to Trash", row("Example")).props.style).toBe("destructive");
+  });
+});
+
+describe("login form (T3 rules 2 and 3)", () => {
+  it("has the fields, with folders from the list and nothing stored", async () => {
+    await openNew();
+    expect(FIELDS.map((id) => [id, input(id).type, input(id).props.value])).toEqual([
+      ["name", "text-field", ""],
+      ["username", "text-field", ""],
+      ["password", "password-field", ""],
+      ["totp", "password-field", ""],
+      ["websites", "text-area", ""],
+      ["folderId", "dropdown", ""],
+      ["notes", "text-area", ""],
+    ]);
+    expect(nodes("dropdown-item").map((n) => [n.props.title, n.props.value])).toEqual([
+      ["Work", "f1"],
+      ["No Folder", ""],
+    ]);
+    for (const id of FIELDS) expect(input(id).props.storeValue).toBeFalsy();
+    expect(client.getItem).not.toHaveBeenCalled();
+  });
+
+  it("prefills an edit without the password, key or custom fields", async () => {
+    await openEdit();
+    expect(FIELDS.map((id) => input(id).props.value)).toEqual(["Example", "alice", "", "", "https://example.com", "f1", "my notes"]);
+    for (const id of ["password", "totp"]) expect(input(id).props.placeholder).toBe("Leave blank to keep the current one");
+    noSecrets();
+  });
+
+  it("shows no field until the item has arrived", async () => {
+    const pending = deferred<BwItem>();
+    client.getItem.mockReturnValue(pending.promise);
+    await mount();
+    await run("Edit Login", row("Example"));
+    expect(nodes("text-field")).toEqual([]);
+    expect(nodes("form")[0].props.isLoading).toBe(true);
+    await act(async () => pending.resolve(editable));
+    expect(input("name").props.value).toBe("Example");
+  });
+
+  it("closes the form with a toast when the item cannot be read", async () => {
+    client.getItem.mockRejectedValue(new BwError("bw", "Not found."));
+    await mount();
+    await run("Edit Login", row("Example"));
+    expect(navigation.depth()).toBe(1);
+    expect(toasts).toEqual([["failure", "Could not open the login", "Not found."]]);
+  });
+
+  it("saves onto the item as bw has it at that moment, keeping blank secrets", async () => {
+    await openEdit();
+    client.getItem.mockImplementation(async () => ({ ...structuredClone(editable), favorite: true }));
+    await type("username", "bob");
+    await save();
+    expect(client.updateItem.mock.calls).toStrictEqual([["a", { ...editable, favorite: true, login: { ...editable.login, username: "bob" } }]]);
+    expect(client.createItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("reprompt before editing and trashing (T3 rule 4)", () => {
+  it("asks for the master password before the edit form reads the item", async () => {
+    client.getItem.mockImplementation(async () => structuredClone(editable));
+    await mount();
+    await run("Edit Login", row("Bank"));
+    await submit("wrong");
+    expect(client.getItem).not.toHaveBeenCalled();
+    await submit("correct horse");
+    expect(input("name").props.value).toBe("Example");
+    expect(navigation.depth()).toBe(2);
+  });
+
+  it("asks for the master password before the trash confirmation", async () => {
+    await mount();
+    await run("Move to Trash", row("Bank"));
+    expect(services.confirm).not.toHaveBeenCalled();
+    await submit("wrong");
+    expect(services.confirm).not.toHaveBeenCalled();
+    expect(client.trashItem).not.toHaveBeenCalled();
+    await submit("correct horse");
+    expect(client.trashItem.mock.calls).toEqual([["r"]]);
+  });
+});
+
+describe("validation (T3 rule 7)", () => {
+  it.each(["", "   "])("rejects the name %j on the field", async (name) => {
+    await openNew();
+    await type("name", name);
+    await save();
+    expect(input("name").props.error).toBe("Name is required");
+    expect(client.createItem).not.toHaveBeenCalled();
+    await type("name", "x");
+    expect(input("name").props.error).toBeUndefined();
+  });
+
+  it("sends password and key exactly as typed", async () => {
+    await openNew();
+    await type("name", "Site");
+    await type("password", " pw ");
+    await type("totp", " key ");
+    await save();
+    expect(client.createItem).toHaveBeenCalledWith(expect.objectContaining({ login: expect.objectContaining({ password: " pw ", totp: " key " }) }));
+  });
+});
+
+describe("submitting (T3 rule 8)", () => {
+  it("creates once however often it is submitted", async () => {
+    const pending = deferred<BwItem>();
+    client.createItem.mockReturnValue(pending.promise);
+    await openNew();
+    await type("name", "Site");
+    await save();
+    await save();
+    expect(client.createItem).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve(item));
+  });
+
+  it("keeps the form and its values when bw refuses", async () => {
+    await openEdit();
+    client.updateItem.mockRejectedValueOnce(new BwError("bw", "Name is too long."));
+    await type("username", "bob");
+    await type("password", "typed-password");
+    await save();
+    expect(input("username").props.value).toBe("bob");
+    expect(input("password").props.value).toBe("typed-password");
+    expect(toasts).toEqual([["failure", "Could not save", "Name is too long."]]);
+    await save();
+    expect(navigation.depth()).toBe(1);
+  });
+
+  it.each([
+    ["password", new BwError("bw", "Bad value typed-secret")],
+    ["totp", new BwError("bw", "Bad value typed-secret")],
+    ["password", new Error("typed-secret")],
+  ])("never puts a submitted %s in the toast", async (id, error) => {
+    await openNew();
+    client.createItem.mockRejectedValueOnce(error);
+    await type("name", "Site");
+    await type(id, "typed-secret");
+    await save();
+    expect(toasts).toEqual([["failure", "Could not save", undefined]]);
+  });
+});
+
+describe("trash (T3 rule 9)", () => {
+  it("asks first, naming the account and saying it can be restored", async () => {
+    await mount();
+    await run("Move to Trash", row("Example"));
+    expect(services.confirm).toHaveBeenCalledWith({
+      title: 'Move "Example" to the trash?',
+      message: "You can restore it from Bitwarden's trash.",
+      confirmTitle: "Move to Trash",
+    });
+    expect(client.trashItem.mock.calls).toEqual([["a"]]);
+  });
+
+  it("calls nothing when cancelled", async () => {
+    services.confirm.mockResolvedValue(false);
+    await mount();
+    await run("Move to Trash", row("Example"));
+    expect(client.trashItem).not.toHaveBeenCalled();
+    expect(client.listLogins).toHaveBeenCalledTimes(1);
+    expect(toasts).toEqual([]);
+  });
+
+  it("reports a refused trash and stays in the details view", async () => {
+    client.trashItem.mockRejectedValue(new BwError("bw", "No permission."));
+    await mount();
+    await details("Example");
+    await run("Move to Trash", row("Username"));
+    expect(toasts).toEqual([["failure", "Could not move to trash", "No permission."]]);
+    expect(navigation.depth()).toBe(2);
+  });
+});
+
+describe("after a successful write (T3 rule 10)", () => {
+  it.each([
+    ["create", "Login created"],
+    ["edit", "Login saved"],
+  ])("reloads, reports success and closes the form after a %s", async (kind, title) => {
+    await (kind === "create" ? openNew() : openEdit());
+    await type("name", "Site");
+    client.listLogins.mockResolvedValue([summary("z", "Site")]);
+    await save();
+    expect(rows()).toEqual(["Site"]);
+    expect(navigation.depth()).toBe(1);
+    expect(toasts).toEqual([["success", title, undefined]]);
+  });
+
+  it("returns to the list after trashing from the details view", async () => {
+    await mount();
+    await details("Example");
+    client.listLogins.mockResolvedValue([logins[1]]);
+    await run("Move to Trash", row("Username"));
+    expect(navigation.depth()).toBe(1);
+    expect(rows()).toEqual(["Bank"]);
+    expect(toasts).toEqual([["success", "Moved to trash", undefined]]);
+  });
+
+  it("says the change was saved when only the reload fails", async () => {
+    await openEdit();
+    client.listLogins.mockRejectedValue(new BwError("bw", "Sync conflict."));
+    await save();
+    expect(navigation.depth()).toBe(1);
+    expect(toasts).toEqual([["failure", "Login saved, but the list could not be refreshed", "Sync conflict."]]);
+  });
+
+  it("says the login was trashed when only the reload fails", async () => {
+    await mount();
+    await details("Example");
+    client.listLogins.mockRejectedValue(new BwError("bw", "Sync conflict."));
+    await run("Move to Trash", row("Username"));
+    expect(navigation.depth()).toBe(1);
+    expect(toasts).toEqual([["failure", "Moved to trash, but the list could not be refreshed", "Sync conflict."]]);
+  });
+});
+
+describe("session loss and late results (T3 rule 11)", () => {
+  const lost = () => new BwError("locked", "Vault is locked.");
+
+  it.each([
+    ["reading the item to edit", () => client.getItem.mockRejectedValue(lost()), async () => run("Edit Login", row("Username"))],
+    ["trashing", () => client.trashItem.mockRejectedValue(lost()), async () => run("Move to Trash", row("Username"))],
+    [
+      "saving",
+      () => client.createItem.mockRejectedValue(lost()),
+      async () => {
+        await run("New Login", row("Username"));
+        await type("name", "Site");
+        await save();
+      },
+    ],
+  ])("closes the pushed views when the session is lost while %s", async (_name, arrange, act_) => {
+    await mount();
+    await details("Example");
+    arrange();
+    status = "locked";
+    await act_();
+    expect(navigation.depth()).toBe(1);
+    expect(field()).toBeDefined();
+  });
+
+  it("reports the saved change and restarts when the session is lost on reload", async () => {
+    await openEdit();
+    client.listLogins.mockRejectedValue(lost());
+    status = "locked";
+    await save();
+    expect(toasts).toEqual([["failure", "Login saved, but the list could not be refreshed", "Vault is locked."]]);
+    expect(navigation.depth()).toBe(1);
+    expect(field()).toBeDefined();
+  });
+
+  async function lockFromList() {
+    await act(async () => navigation.pop());
+    await run("Lock Vault", row("Example"));
+    expect(emptyTitle()).toBe("Vault locked");
+  }
+
+  it("does not write when the vault was locked while the item was being read", async () => {
+    await openEdit();
+    const pending = deferred<BwItem>();
+    client.getItem.mockReturnValue(pending.promise);
+    await save();
+    await lockFromList();
+    await act(async () => pending.resolve(editable));
+    expect(client.updateItem).not.toHaveBeenCalled();
+    expect(toasts).toEqual([]);
+  });
+
+  it("changes nothing when a write finishes after Lock", async () => {
+    const pending = deferred<BwItem>();
+    client.createItem.mockReturnValue(pending.promise);
+    await openNew();
+    await type("name", "Site");
+    await save();
+    await lockFromList();
+    await act(async () => pending.resolve(item));
+    await flush();
+    expect(emptyTitle()).toBe("Vault locked");
+    expect(client.listLogins).toHaveBeenCalledTimes(1);
+    expect(toasts).toEqual([]);
+  });
+
+  it("does not trash when the vault is being locked as the dialog is confirmed", async () => {
+    const answer = deferred<boolean>();
+    const locking = deferred();
+    services.confirm.mockReturnValue(answer.promise);
+    client.lock.mockReturnValue(locking.promise);
+    await mount();
+    await run("Move to Trash", row("Example"));
+    await run("Lock Vault", row("Example"));
+    await act(async () => answer.resolve(true));
+    expect(client.trashItem).not.toHaveBeenCalled();
+    await act(async () => locking.resolve());
+  });
+
+  it("does not pop another view when the form was closed before the save finished", async () => {
+    const pending = deferred<BwItem>();
+    client.createItem.mockReturnValue(pending.promise);
+    await mount();
+    await details("Example");
+    await run("New Login", row("Username"));
+    await type("name", "Site");
+    await save();
+    await act(async () => navigation.pop());
+    await act(async () => pending.resolve(item));
+    await flush();
+    expect(navigation.depth()).toBe(2);
+    expect(toasts).toEqual([["success", "Login created", undefined]]);
   });
 });

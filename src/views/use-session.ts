@@ -1,5 +1,5 @@
 import { useNavigation } from "@vicinae/api";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Session, SessionState } from "../lib/session";
 
 export function useSession(session: Session): SessionState {
@@ -15,4 +15,16 @@ export function useCloseOnSessionEnd(session: Session): void {
   useEffect(() => {
     if (ended) pop();
   }, [ended]);
+}
+
+/** False once the view is closed, so late results do not pop or update another one. */
+export function useMounted(): { readonly current: boolean } {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
 }
