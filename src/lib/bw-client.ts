@@ -50,6 +50,9 @@ export interface LoginSummary {
   folderId: string | null;
   favorite: boolean;
   reprompt: boolean;
+  hasPassword: boolean;
+  hasTotp: boolean;
+  hasNotes: boolean;
 }
 
 export interface Folder {
@@ -67,6 +70,9 @@ function toSummary(item: BwItem): LoginSummary {
     folderId: item.folderId ?? null,
     favorite: item.favorite === true,
     reprompt: item.reprompt === 1,
+    hasPassword: !!item.login?.password,
+    hasTotp: !!item.login?.totp,
+    hasNotes: !!item.notes,
   };
 }
 
@@ -75,6 +81,8 @@ function toError(message: string): BwError {
   if (message === "You are not logged in.") return new BwError("not-logged-in", message);
   return new BwError("bw", message);
 }
+
+export type BwClient = ReturnType<typeof createBwClient>;
 
 export function createBwClient(socketPath: string) {
   /** Errors are built without the request or response bodies: both can carry passwords. */

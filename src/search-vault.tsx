@@ -1,5 +1,6 @@
-import { List } from "@vicinae/api";
+import { defaultServices } from "./services";
+import { VaultView } from "./views/vault-view";
 
 export default function Command() {
-  return <List searchBarPlaceholder="Search logins..." />;
+  return <VaultView services={defaultServices} />;
 }

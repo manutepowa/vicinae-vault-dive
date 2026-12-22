@@ -74,8 +74,8 @@ describe("items", () => {
   it("lists only live logins, without any secret", async () => {
     const logins = await (await client()).listLogins();
     expect(logins).toStrictEqual([
-      { id: "a", name: "Example", username: "alice", uris: ["https://example.com"], folderId: "f1", favorite: true, reprompt: true },
-      { id: "e", name: "Empty", username: null, uris: [], folderId: null, favorite: false, reprompt: false },
+      { id: "a", name: "Example", username: "alice", uris: ["https://example.com"], folderId: "f1", favorite: true, reprompt: true, hasPassword: true, hasTotp: true, hasNotes: true },
+      { id: "e", name: "Empty", username: null, uris: [], folderId: null, favorite: false, reprompt: false, hasPassword: false, hasTotp: false, hasNotes: false },
     ]);
     expect(JSON.stringify(logins)).not.toContain("secret");
   });
